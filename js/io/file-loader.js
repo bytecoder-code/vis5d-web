@@ -42,17 +42,96 @@ export function initFileLoader(dropTarget, fileInput) {
     });
 }
 
+function extractFileName(url) {
+    try {
+        const parsed = new URL(url);
+        // If this is a proxy URL, extract the real filename from the url= param
+        const proxied = parsed.searchParams.get('url');
+        if (proxied) {
+            return decodeURIComponent(proxied.split('/').pop().split('?')[0]);
+        }
+    } catch {}
+    return decodeURIComponent(url.split('/').pop().split('?')[0]);
+}
+
 async function loadFromUrl(url) {
-    const name = decodeURIComponent(url.split('/').pop());
+    const name = extractFileName(url);
     bus.emit('loading-start', name);
+    showLoadingOverlay(name);
     try {
         const resp = await fetch(url);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const buffer = await resp.arrayBuffer();
-        bus.emit('file-loaded', { buffer, name });
+        const contentLength = parseInt(resp.headers.get('Content-Length'), 10);
+        if (contentLength && resp.body) {
+            const buffer = await readWithProgress(resp.body, contentLength, name);
+            hideLoadingOverlay();
+            bus.emit('file-loaded', { buffer, name });
+        } else {
+            updateLoadingProgress(-1, 0, name);
+            const buffer = await resp.arrayBuffer();
+            hideLoadingOverlay();
+            bus.emit('file-loaded', { buffer, name });
+        }
     } catch (err) {
+        hideLoadingOverlay();
         bus.emit('loading-error', err.message);
     }
+}
+
+async function readWithProgress(body, total, name) {
+    const reader = body.getReader();
+    const chunks = [];
+    let received = 0;
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.length;
+        updateLoadingProgress(received, total, name);
+    }
+    const buffer = new Uint8Array(received);
+    let offset = 0;
+    for (const chunk of chunks) {
+        buffer.set(chunk, offset);
+        offset += chunk.length;
+    }
+    return buffer.buffer;
+}
+
+function formatBytes(bytes) {
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function showLoadingOverlay(name) {
+    const el = document.getElementById('loading-overlay');
+    if (!el) return;
+    el.classList.remove('hidden');
+    document.getElementById('loading-title').textContent = `Loading ${name}`;
+    const bar = document.getElementById('loading-bar');
+    bar.style.width = '0%';
+    bar.classList.add('indeterminate');
+    document.getElementById('loading-detail').textContent = 'Connecting...';
+}
+
+function updateLoadingProgress(received, total, name) {
+    const bar = document.getElementById('loading-bar');
+    const detail = document.getElementById('loading-detail');
+    if (!bar) return;
+    if (received < 0) {
+        bar.classList.add('indeterminate');
+        detail.textContent = 'Downloading...';
+    } else {
+        bar.classList.remove('indeterminate');
+        const pct = Math.min(100, (received / total) * 100);
+        bar.style.width = pct.toFixed(1) + '%';
+        detail.textContent = `${formatBytes(received)} / ${formatBytes(total)} (${pct.toFixed(0)}%)`;
+    }
+}
+
+function hideLoadingOverlay() {
+    const el = document.getElementById('loading-overlay');
+    if (el) el.classList.add('hidden');
 }
 
 async function loadFile(file) {

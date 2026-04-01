@@ -229,6 +229,66 @@ select.slice-select {
     margin-top: 8px;
 }
 
+/* Loading overlay */
+#loading-overlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 15;
+    background: rgba(26, 26, 46, 0.92);
+}
+
+#loading-overlay.hidden {
+    display: none;
+}
+
+.loading-content {
+    text-align: center;
+    width: 320px;
+}
+
+#loading-title {
+    font-size: 16px;
+    color: #64b5f6;
+    margin-bottom: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.loading-bar-track {
+    height: 6px;
+    background: rgba(255,255,255,0.08);
+    border-radius: 3px;
+    overflow: hidden;
+}
+
+.loading-bar-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #0f3460, #64b5f6);
+    border-radius: 3px;
+    transition: width 0.2s;
+}
+
+.loading-bar-fill.indeterminate {
+    width: 30%;
+    animation: indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes indeterminate {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(400%); }
+}
+
+#loading-detail {
+    font-size: 12px;
+    color: #888;
+    margin-top: 10px;
+}
+
 /* Scrollbar styling */
 #sidebar::-webkit-scrollbar {
     width: 6px;
