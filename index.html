@@ -1,0 +1,47 @@
+<!-- Vis5D Web - Copyright (C) 2026 Bill Heyman (bill@heyman.ai) -->
+<!-- Licensed under the GNU General Public License v2+ -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vis5D Web</title>
+    <link rel="stylesheet" href="css/main.css">
+</head>
+<body>
+    <div id="app">
+        <header id="toolbar">
+            <h1>Vis5D Web</h1>
+            <label class="file-btn">
+                Open V5D File
+                <input type="file" id="file-input" accept=".v5d,.V5D">
+            </label>
+            <span id="status">Drop a .v5d file or click Open</span>
+        </header>
+        <div id="main">
+            <div id="sidebar">
+                <div id="info-panel"></div>
+                <div id="time-panel"></div>
+                <div id="var-panel"></div>
+                <div id="slice-panel"></div>
+                <div id="volume-panel"></div>
+                <div id="wind-panel"></div>
+                <div id="trajectory-panel"></div>
+                <div id="map-panel"></div>
+                <div id="sounding-panel"></div>
+                <div id="dataset-panel"></div>
+            </div>
+            <div id="viewport-container">
+                <div id="drop-zone">
+                    <div class="drop-message">
+                        <p>Drop a .v5d file here</p>
+                        <p class="sub">or use the Open button above</p>
+                    </div>
+                </div>
+                <canvas id="viewport"></canvas>
+            </div>
+        </div>
+    </div>
+    <script type="module" src="js/app.js?v=6"></script>
+</body>
+</html>
