@@ -25,6 +25,10 @@ Vis5D Web brings the capabilities of Vis5D to the browser, enabling interactive 
 - All 7 projection types: rectilinear, cylindrical equidistant, Lambert conformal, polar stereographic, rotated equidistant, Mercator, and generic non-uniform
 - All vertical coordinate systems: linear generic, linear km, non-uniform height, non-uniform pressure
 
+## Live Version
+
+Try it now at **[vis5d.bytecoder.com](https://vis5d.bytecoder.com)** — browse sample datasets and visualize them directly in your browser.
+
 ## Quick Start
 
 ```bash

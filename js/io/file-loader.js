@@ -26,6 +26,33 @@ export function initFileLoader(dropTarget, fileInput) {
         const file = e.dataTransfer.files[0];
         if (file) loadFile(file);
     });
+
+    // Check for ?file=URL parameter and load from remote
+    const params = new URLSearchParams(window.location.search);
+    const fileUrl = params.get('file');
+    if (fileUrl) {
+        loadFromUrl(fileUrl);
+    }
+
+    // Listen for postMessage from parent shell
+    window.addEventListener('message', (e) => {
+        if (e.data && e.data.type === 'load-file' && e.data.url) {
+            loadFromUrl(e.data.url);
+        }
+    });
+}
+
+async function loadFromUrl(url) {
+    const name = decodeURIComponent(url.split('/').pop());
+    bus.emit('loading-start', name);
+    try {
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const buffer = await resp.arrayBuffer();
+        bus.emit('file-loaded', { buffer, name });
+    } catch (err) {
+        bus.emit('loading-error', err.message);
+    }
 }
 
 async function loadFile(file) {
