@@ -1,35 +1,29 @@
 // Vis5D Web - Copyright (C) 2026 Bill Heyman (bill@heyman.ai)
 // Licensed under the GNU General Public License v2+
 // Based on Vis5D by Bill Hibbard et al.
-// Volume renderer — slice-based volume rendering using a 3D texture
-// Renders view-aligned slices back-to-front with alpha blending
+// Volume renderer — slice-based volume rendering using 3D textures
+// Supports multiple simultaneous volumes with interleaved back-to-front compositing
+// (multi-volume feature inspired by Vis5dPlus)
 
 export class VolumeRenderer {
     constructor(gl) {
         this.gl = gl;
         this.program = this._createProgram();
-        this.volumeTexture = null;
-        this.colormapTexture = null;
         this.sliceVAO = null;
         this.sliceBuf = null;
         this.numSlices = 128;
-        this.visible = false;
 
-        // Volume bounding box in normalized coords
-        this.boxMin = [-1, -1, -1];
-        this.boxMax = [1, 1, 1];
+        // Map of active volumes: varIdx -> { volumeTexture, colormapTexture, boxMin, boxMax }
+        this.volumes = new Map();
 
         this._initSliceQuad();
     }
 
     _initSliceQuad() {
         const gl = this.gl;
-        // A single quad that will be transformed per-slice
-        // Positions will be computed in the vertex shader from slice parameters
         this.sliceVAO = gl.createVertexArray();
         gl.bindVertexArray(this.sliceVAO);
 
-        // Unit quad vertices: 2 triangles covering [-1,1] x [-1,1]
         const quadVerts = new Float32Array([
             -1, -1,  1, -1,  -1, 1,
             -1,  1,  1, -1,   1, 1,
@@ -45,21 +39,20 @@ export class VolumeRenderer {
     }
 
     /**
-     * Upload volume data as a 3D texture.
-     * @param {Uint8Array} data - normalized 0-255 data, layout: data[level * nr * nc + row * nc + col]
-     * @param {number} nc - columns (x)
-     * @param {number} nr - rows (y)
-     * @param {number} nl - levels (z)
-     * @param {Float32Array} boxMin - [xMin, yMin, zMin] in world coords
-     * @param {Float32Array} boxMax - [xMax, yMax, zMax] in world coords
+     * Add or update a volume for a variable.
      */
-    uploadVolume(data, nc, nr, nl, boxMin, boxMax) {
+    addVolume(varIdx, data, nc, nr, nl, boxMin, boxMax) {
         const gl = this.gl;
+        let entry = this.volumes.get(varIdx);
+        if (!entry) {
+            entry = { volumeTexture: null, colormapTexture: null, boxMin, boxMax };
+            this.volumes.set(varIdx, entry);
+        }
 
-        if (this.volumeTexture) gl.deleteTexture(this.volumeTexture);
+        if (entry.volumeTexture) gl.deleteTexture(entry.volumeTexture);
 
-        this.volumeTexture = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_3D, this.volumeTexture);
+        entry.volumeTexture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_3D, entry.volumeTexture);
         gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, nc, nr, nl, 0, gl.RED, gl.UNSIGNED_BYTE, data);
         gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -67,20 +60,22 @@ export class VolumeRenderer {
         gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
 
-        this.boxMin = boxMin;
-        this.boxMax = boxMax;
+        entry.boxMin = boxMin;
+        entry.boxMax = boxMax;
     }
 
     /**
-     * Upload a 256x1 RGBA colormap+opacity texture.
-     * @param {Uint8Array} cmData - 256*4 RGBA values (alpha encodes opacity)
+     * Set the colormap for a volume variable.
      */
-    uploadColormap(cmData) {
+    setColormap(varIdx, cmData) {
         const gl = this.gl;
-        if (this.colormapTexture) gl.deleteTexture(this.colormapTexture);
+        let entry = this.volumes.get(varIdx);
+        if (!entry) return;
 
-        this.colormapTexture = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, this.colormapTexture);
+        if (entry.colormapTexture) gl.deleteTexture(entry.colormapTexture);
+
+        entry.colormapTexture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, entry.colormapTexture);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, cmData);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -88,76 +83,140 @@ export class VolumeRenderer {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     }
 
-    clear() {
+    /**
+     * Remove a volume for a variable.
+     */
+    removeVolume(varIdx) {
         const gl = this.gl;
-        if (this.volumeTexture) { gl.deleteTexture(this.volumeTexture); this.volumeTexture = null; }
-        if (this.colormapTexture) { gl.deleteTexture(this.colormapTexture); this.colormapTexture = null; }
-        this.visible = false;
+        const entry = this.volumes.get(varIdx);
+        if (!entry) return;
+        if (entry.volumeTexture) gl.deleteTexture(entry.volumeTexture);
+        if (entry.colormapTexture) gl.deleteTexture(entry.colormapTexture);
+        this.volumes.delete(varIdx);
     }
 
     /**
-     * Draw the volume. Must be called with blending enabled and depth writes off.
-     * @param {Float32Array} mvpMatrix - model-view-projection matrix
-     * @param {Float32Array} viewMatrix - view matrix (to extract view direction)
+     * Clear all volumes.
+     */
+    clear() {
+        const gl = this.gl;
+        for (const entry of this.volumes.values()) {
+            if (entry.volumeTexture) gl.deleteTexture(entry.volumeTexture);
+            if (entry.colormapTexture) gl.deleteTexture(entry.colormapTexture);
+        }
+        this.volumes.clear();
+    }
+
+    /**
+     * Draw all active volumes with interleaved back-to-front compositing.
+     * Must be called with blending enabled and depth writes off.
      */
     draw(mvpMatrix, viewMatrix) {
-        if (!this.visible || !this.volumeTexture || !this.colormapTexture) return;
+        // Collect ready volumes
+        const active = [];
+        for (const [varIdx, entry] of this.volumes) {
+            if (entry.volumeTexture && entry.colormapTexture) {
+                active.push(entry);
+            }
+        }
+        if (active.length === 0) return;
 
         const gl = this.gl;
         gl.useProgram(this.program);
 
-        // Extract camera forward direction from view matrix (3rd row = -forward)
+        // Extract camera forward direction from view matrix
         const viewDirX = -viewMatrix[2];
         const viewDirY = -viewMatrix[6];
         const viewDirZ = -viewMatrix[10];
 
-        // Determine which axis is most aligned with view direction for slicing
-        const bMin = this.boxMin;
-        const bMax = this.boxMax;
-
         gl.uniformMatrix4fv(gl.getUniformLocation(this.program, 'uMVP'), false, mvpMatrix);
-        gl.uniform3f(gl.getUniformLocation(this.program, 'uBoxMin'), bMin[0], bMin[1], bMin[2]);
-        gl.uniform3f(gl.getUniformLocation(this.program, 'uBoxMax'), bMax[0], bMax[1], bMax[2]);
-
-        // Bind 3D volume texture to unit 0
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_3D, this.volumeTexture);
-        gl.uniform1i(gl.getUniformLocation(this.program, 'uVolume'), 0);
-
-        // Bind colormap to unit 1
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, this.colormapTexture);
-        gl.uniform1i(gl.getUniformLocation(this.program, 'uColormap'), 1);
-
-        // Render slices back-to-front
-        // We slice along the axis most perpendicular to the view
-        gl.depthMask(false); // don't write depth for transparent slices
         gl.bindVertexArray(this.sliceVAO);
+        gl.depthMask(false);
 
-        const n = this.numSlices;
-        // Determine slice direction: dot product with each axis
+        // Determine dominant slice axis from view direction
         const ax = Math.abs(viewDirX), ay = Math.abs(viewDirY), az = Math.abs(viewDirZ);
-
         let sliceAxis, sliceSign;
         if (az >= ax && az >= ay) {
-            sliceAxis = 2; // slice along Z
+            sliceAxis = 2;
             sliceSign = viewDirZ > 0 ? 1 : -1;
         } else if (ay >= ax) {
-            sliceAxis = 1; // slice along Y
+            sliceAxis = 1;
             sliceSign = viewDirY > 0 ? 1 : -1;
         } else {
-            sliceAxis = 0; // slice along X
+            sliceAxis = 0;
             sliceSign = viewDirX > 0 ? 1 : -1;
         }
 
         gl.uniform1i(gl.getUniformLocation(this.program, 'uSliceAxis'), sliceAxis);
+        const uBoxMin = gl.getUniformLocation(this.program, 'uBoxMin');
+        const uBoxMax = gl.getUniformLocation(this.program, 'uBoxMax');
+        const uSliceT = gl.getUniformLocation(this.program, 'uSliceT');
+        const uVolume = gl.getUniformLocation(this.program, 'uVolume');
+        const uColormap = gl.getUniformLocation(this.program, 'uColormap');
 
-        // Draw slices from back to front
-        for (let i = 0; i < n; i++) {
-            // t goes from back (0) to front (1) relative to viewer
-            const t = sliceSign > 0 ? i / (n - 1) : 1 - i / (n - 1);
-            gl.uniform1f(gl.getUniformLocation(this.program, 'uSliceT'), t);
-            gl.drawArrays(gl.TRIANGLES, 0, 6);
+        const n = this.numSlices;
+
+        if (active.length === 1) {
+            // Fast path: single volume, no interleaving needed
+            const entry = active[0];
+            gl.uniform3f(uBoxMin, entry.boxMin[0], entry.boxMin[1], entry.boxMin[2]);
+            gl.uniform3f(uBoxMax, entry.boxMax[0], entry.boxMax[1], entry.boxMax[2]);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_3D, entry.volumeTexture);
+            gl.uniform1i(uVolume, 0);
+            gl.activeTexture(gl.TEXTURE1);
+            gl.bindTexture(gl.TEXTURE_2D, entry.colormapTexture);
+            gl.uniform1i(uColormap, 1);
+
+            for (let i = 0; i < n; i++) {
+                const t = sliceSign > 0 ? i / (n - 1) : 1 - i / (n - 1);
+                gl.uniform1f(uSliceT, t);
+                gl.drawArrays(gl.TRIANGLES, 0, 6);
+            }
+        } else {
+            // Multi-volume: build interleaved slice list sorted by depth
+            // Each slice: { depth, volIdx, t }
+            // For correct compositing, we need all slices from all volumes sorted back-to-front
+            const slices = [];
+            for (let vi = 0; vi < active.length; vi++) {
+                const entry = active[vi];
+                const bMin = entry.boxMin;
+                const bMax = entry.boxMax;
+                const axisMin = sliceAxis === 0 ? bMin[0] : sliceAxis === 1 ? bMin[1] : bMin[2];
+                const axisMax = sliceAxis === 0 ? bMax[0] : sliceAxis === 1 ? bMax[1] : bMax[2];
+
+                for (let i = 0; i < n; i++) {
+                    const t = i / (n - 1);
+                    const depth = axisMin + t * (axisMax - axisMin);
+                    slices.push({ depth, volIdx: vi, t });
+                }
+            }
+
+            // Sort back-to-front: if sliceSign > 0, back = low depth; if < 0, back = high depth
+            if (sliceSign > 0) {
+                slices.sort((a, b) => a.depth - b.depth);
+            } else {
+                slices.sort((a, b) => b.depth - a.depth);
+            }
+
+            // Draw interleaved slices, rebinding textures when volume changes
+            let currentVol = -1;
+            for (const slice of slices) {
+                if (slice.volIdx !== currentVol) {
+                    currentVol = slice.volIdx;
+                    const entry = active[currentVol];
+                    gl.uniform3f(uBoxMin, entry.boxMin[0], entry.boxMin[1], entry.boxMin[2]);
+                    gl.uniform3f(uBoxMax, entry.boxMax[0], entry.boxMax[1], entry.boxMax[2]);
+                    gl.activeTexture(gl.TEXTURE0);
+                    gl.bindTexture(gl.TEXTURE_3D, entry.volumeTexture);
+                    gl.uniform1i(uVolume, 0);
+                    gl.activeTexture(gl.TEXTURE1);
+                    gl.bindTexture(gl.TEXTURE_2D, entry.colormapTexture);
+                    gl.uniform1i(uColormap, 1);
+                }
+                gl.uniform1f(uSliceT, slice.t);
+                gl.drawArrays(gl.TRIANGLES, 0, 6);
+            }
         }
 
         gl.bindVertexArray(null);

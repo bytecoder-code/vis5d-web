@@ -1,7 +1,8 @@
 // Vis5D Web - Copyright (C) 2026 Bill Heyman (bill@heyman.ai)
 // Licensed under the GNU General Public License v2+
 // Based on Vis5D by Bill Hibbard et al.
-// Volume panel — controls for volume rendering
+// Volume panel — controls for multi-variable volume rendering
+// (multi-volume feature inspired by Vis5dPlus)
 
 import { createSlider, createCheckbox } from './controls.js';
 import { bus } from '../core/event-bus.js';
@@ -20,123 +21,149 @@ export function initVolumePanel(panelEl) {
         panelEl.innerHTML = '';
         const h = dataset.header;
 
+        // Initialize per-variable volume state
+        state._volumes = new Map(); // varIdx -> { enabled, colormap, opacity, threshMin, threshMax }
+
         const title = document.createElement('h3');
         title.textContent = 'Volume';
         panelEl.appendChild(title);
 
-        // Variable selector
-        const varRow = document.createElement('div');
-        varRow.className = 'control-row';
-        const varLabel = document.createElement('label');
-        varLabel.textContent = 'Var';
-        const varSelect = document.createElement('select');
-        varSelect.className = 'slice-select';
-        for (let i = 0; i < h.numVars; i++) {
-            const opt = document.createElement('option');
-            opt.value = i;
-            opt.textContent = h.varNames[i];
-            varSelect.appendChild(opt);
-        }
-        varRow.append(varLabel, varSelect);
-        panelEl.appendChild(varRow);
+        // Global controls
+        const globalSection = document.createElement('div');
+        globalSection.className = 'var-section';
 
-        // Colormap selector
-        const cmRow = document.createElement('div');
-        cmRow.className = 'control-row';
-        const cmLabel = document.createElement('label');
-        cmLabel.textContent = 'Cmap';
-        const cmSelect = document.createElement('select');
-        cmSelect.className = 'slice-select';
-        for (const name of ['rainbow', 'thermal', 'cool-warm', 'grayscale']) {
-            const opt = document.createElement('option');
-            opt.value = name;
-            opt.textContent = name;
-            cmSelect.appendChild(opt);
-        }
-        cmRow.append(cmLabel, cmSelect);
-        panelEl.appendChild(cmRow);
-
-        // Enable toggle
-        const section = document.createElement('div');
-        section.className = 'var-section';
-
-        const { container: cbRow } = createCheckbox('Enabled', false, (checked) => {
-            state._volumeVisible = checked;
-            emitUpdate();
-        });
-        state._volumeVisible = false;
-
-        // Opacity (global multiplier)
-        const debouncedUpdate = debounce(() => emitUpdate(), 100);
-
-        const { container: opacityRow } = createSlider(
-            'Opacity', 0, 1, 0.15, 0.01,
-            (val) => { state._volumeOpacity = val; debouncedUpdate(); },
-        );
-        state._volumeOpacity = 0.15;
-
-        // Transfer function: min/max threshold (values below min are transparent, above max are fully opaque)
-        const v0 = state.variables[0];
-        const range = v0 ? v0.maxVal - v0.minVal : 1;
-        const step = range / 200;
-
-        const { container: threshMinRow, input: threshMinInput } = createSlider(
-            'Thresh Lo', v0 ? v0.minVal : 0, v0 ? v0.maxVal : 1,
-            v0 ? v0.minVal + range * 0.2 : 0.2, step,
-            (val) => { state._volumeThreshMin = val; debouncedUpdate(); },
-        );
-        state._volumeThreshMin = v0 ? v0.minVal + range * 0.2 : 0.2;
-
-        const { container: threshMaxRow, input: threshMaxInput } = createSlider(
-            'Thresh Hi', v0 ? v0.minVal : 0, v0 ? v0.maxVal : 1,
-            v0 ? v0.maxVal : 1, step,
-            (val) => { state._volumeThreshMax = val; debouncedUpdate(); },
-        );
-        state._volumeThreshMax = v0 ? v0.maxVal : 1;
-
-        // Number of slices
         const { container: sliceRow } = createSlider(
             'Slices', 16, 256, 128, 1,
-            (val) => { state._volumeSlices = Math.round(val); debouncedUpdate(); },
+            (val) => {
+                state._volumeSlices = Math.round(val);
+                emitAllVolumes();
+            },
         );
         state._volumeSlices = 128;
 
-        section.append(cbRow, opacityRow, threshMinRow, threshMaxRow, sliceRow);
-        panelEl.appendChild(section);
+        globalSection.appendChild(sliceRow);
+        panelEl.appendChild(globalSection);
 
-        // Update threshold ranges when variable changes
-        varSelect.addEventListener('change', () => {
-            const vi = parseInt(varSelect.value);
-            const vv = state.variables[vi];
-            if (vv) {
-                const r = vv.maxVal - vv.minVal;
-                const s = r / 200;
-                threshMinInput.min = vv.minVal;
-                threshMinInput.max = vv.maxVal;
-                threshMinInput.step = s;
-                threshMinInput.value = vv.minVal + r * 0.2;
-                state._volumeThreshMin = vv.minVal + r * 0.2;
-
-                threshMaxInput.min = vv.minVal;
-                threshMaxInput.max = vv.maxVal;
-                threshMaxInput.step = s;
-                threshMaxInput.value = vv.maxVal;
-                state._volumeThreshMax = vv.maxVal;
-            }
-            emitUpdate();
-        });
-
-        cmSelect.addEventListener('change', emitUpdate);
-
-        function emitUpdate() {
-            bus.emit('volume-update', {
-                varIdx: parseInt(varSelect.value),
-                colormap: cmSelect.value,
-            });
+        // Per-variable sections
+        for (let i = 0; i < h.numVars; i++) {
+            createVarVolumeSection(panelEl, h, i);
         }
 
         bus.on('timestep-changed', () => {
-            if (state._volumeVisible) emitUpdate();
+            for (const [varIdx, vs] of state._volumes) {
+                if (vs.enabled) {
+                    bus.emit('volume-update', {
+                        action: 'add',
+                        varIdx,
+                        colormap: vs.colormap,
+                    });
+                }
+            }
         });
     });
+}
+
+function createVarVolumeSection(panelEl, header, varIdx) {
+    const vv = state.variables[varIdx];
+    const range = vv ? vv.maxVal - vv.minVal : 1;
+    const step = range / 200;
+
+    const section = document.createElement('div');
+    section.className = 'var-section';
+    section.style.borderLeft = '3px solid rgba(255,255,255,0.2)';
+    section.style.paddingLeft = '6px';
+    section.style.marginTop = '6px';
+
+    // Variable name label
+    const varLabel = document.createElement('div');
+    varLabel.style.fontWeight = 'bold';
+    varLabel.style.fontSize = '11px';
+    varLabel.style.marginBottom = '2px';
+    varLabel.textContent = header.varNames[varIdx];
+    section.appendChild(varLabel);
+
+    const vs = {
+        enabled: false,
+        colormap: 'rainbow',
+        opacity: 0.15,
+        threshMin: vv ? vv.minVal + range * 0.2 : 0.2,
+        threshMax: vv ? vv.maxVal : 1,
+    };
+    state._volumes.set(varIdx, vs);
+
+    const debouncedUpdate = debounce(() => emitVolumeUpdate(varIdx), 100);
+
+    // Enable toggle
+    const { container: cbRow } = createCheckbox('On', false, (checked) => {
+        vs.enabled = checked;
+        if (checked) {
+            emitVolumeUpdate(varIdx);
+        } else {
+            bus.emit('volume-update', { action: 'remove', varIdx });
+        }
+    });
+
+    // Colormap selector
+    const cmRow = document.createElement('div');
+    cmRow.className = 'control-row';
+    const cmLabel = document.createElement('label');
+    cmLabel.textContent = 'Cmap';
+    const cmSelect = document.createElement('select');
+    cmSelect.className = 'slice-select';
+    for (const name of ['rainbow', 'thermal', 'cool-warm', 'grayscale']) {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        cmSelect.appendChild(opt);
+    }
+    cmSelect.addEventListener('change', () => {
+        vs.colormap = cmSelect.value;
+        debouncedUpdate();
+    });
+    cmRow.append(cmLabel, cmSelect);
+
+    // Opacity
+    const { container: opacityRow } = createSlider(
+        'Opacity', 0, 1, 0.15, 0.01,
+        (val) => { vs.opacity = val; debouncedUpdate(); },
+    );
+
+    // Threshold sliders
+    const { container: threshMinRow } = createSlider(
+        'Thresh Lo', vv ? vv.minVal : 0, vv ? vv.maxVal : 1,
+        vs.threshMin, step,
+        (val) => { vs.threshMin = val; debouncedUpdate(); },
+    );
+
+    const { container: threshMaxRow } = createSlider(
+        'Thresh Hi', vv ? vv.minVal : 0, vv ? vv.maxVal : 1,
+        vs.threshMax, step,
+        (val) => { vs.threshMax = val; debouncedUpdate(); },
+    );
+
+    section.append(cbRow, cmRow, opacityRow, threshMinRow, threshMaxRow);
+    panelEl.appendChild(section);
+}
+
+function emitVolumeUpdate(varIdx) {
+    const vs = state._volumes.get(varIdx);
+    if (!vs || !vs.enabled) return;
+    bus.emit('volume-update', {
+        action: 'add',
+        varIdx,
+        colormap: vs.colormap,
+    });
+}
+
+function emitAllVolumes() {
+    if (!state._volumes) return;
+    for (const [varIdx, vs] of state._volumes) {
+        if (vs.enabled) {
+            bus.emit('volume-update', {
+                action: 'add',
+                varIdx,
+                colormap: vs.colormap,
+            });
+        }
+    }
 }

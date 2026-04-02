@@ -11,7 +11,7 @@ import { Dataset } from './data/dataset.js';
 import { initIsosurfaceCompute, computeIsosurface } from './compute/isosurface.js';
 import { initContourCompute, computeHSliceContours, computeVSliceContours } from './compute/contour.js';
 import { extractHorizontalSlice, extractVerticalSlice } from './compute/slice.js';
-import { generateColormap } from './compute/colormap.js';
+import { generateColormap, generateMappedColormap } from './compute/colormap.js';
 import { prepareVolumeData, generateVolumeColormap } from './compute/volume.js';
 import { computeWindVectors, computeWindBarbs, computeStreamlines } from './compute/wind.js';
 import { computeTrajectories, generateSeeds } from './compute/trajectory.js';
@@ -49,6 +49,10 @@ function init() {
     const varPanel = document.getElementById('var-panel');
     const infoPanel = document.getElementById('info-panel');
     const statusEl = document.getElementById('status');
+
+    fetch('package.json').then(r => r.json()).then(pkg => {
+        document.getElementById('version-label').textContent = `v${pkg.version}`;
+    });
 
     renderer = new Renderer(canvas);
     soundingRenderer = new SoundingRenderer();
@@ -96,9 +100,10 @@ function init() {
         trajLineObjs = [];
         mapLineObjs = [];
 
-        // Bounding box
-        const boxVerts = createBoundingBox(dataset.header);
-        boundingBoxObj = renderer.lineRenderer.upload(boxVerts, [0.4, 0.4, 0.4, 1.0]);
+        // Bounding box with axis labels and tick marks
+        const box = createBoundingBox(dataset.header);
+        boundingBoxObj = renderer.lineRenderer.upload(box.positions, [0.4, 0.4, 0.4, 1.0]);
+        renderer.axisLabels = box.labels;
 
         // Ground plane
         const proj = createProjection(dataset.header);
@@ -250,7 +255,12 @@ async function rebuildSlices({ varIdx, colormap }) {
     removeLineObjects(contourLineObjs);
     contourLineObjs = [];
 
-    const cmData = generateColormap(colormap);
+    const vv = state.variables[varIdx];
+    const hasCustomRange = state._sliceMapMin != null && state._sliceMapMax != null &&
+        vv && (state._sliceMapMin !== vv.minVal || state._sliceMapMax !== vv.maxVal);
+    const cmData = hasCustomRange
+        ? generateMappedColormap(colormap, vv.minVal, vv.maxVal, state._sliceMapMin, state._sliceMapMax)
+        : generateColormap(colormap);
     const contourColor = [1.0, 1.0, 1.0, 0.8];
 
     // Horizontal slice
@@ -376,6 +386,7 @@ function rebuildWind({ uVar, vVar, mode }) {
         positions = computeStreamlines(
             state.dataset, uVar, vVar, state.currentTime,
             state._windLevel, numSeeds, state._windScale,
+            state._windMaxSteps || 500,
         );
     }
 
@@ -466,42 +477,49 @@ function rebuildTrajectories({ uVar, vVar, wVar }) {
 
     const trajectories = computeTrajectories(
         state.dataset, uVar, vVar, wVar, state.currentTime, seeds,
-        { steps: state._trajSteps, dt: state._trajDt, direction: state._trajDirection },
+        { steps: state._trajSteps, dt: state._trajDt, direction: state._trajDirection, mode: state._trajMode || 'rk4' },
     );
 
     for (const traj of trajectories) {
         if (traj.positions.length > 0) {
-            trajLineObjs.push(renderer.lineRenderer.upload(traj.positions, traj.color));
+            trajLineObjs.push(renderer.lineRenderer.upload(traj.positions, traj.color, 3));
         }
     }
 
     renderer.requestRender();
 }
 
-function rebuildVolume({ varIdx, colormap }) {
+function rebuildVolume({ action, varIdx, colormap }) {
     if (!state.dataset) return;
 
     const vr = renderer.volumeRenderer;
 
-    if (!state._volumeVisible) {
-        vr.visible = false;
+    if (action === 'remove') {
+        vr.removeVolume(varIdx);
+        renderer.requestRender();
+        return;
+    }
+
+    // action === 'add': upload volume data and colormap
+    const vs = state._volumes && state._volumes.get(varIdx);
+    if (!vs || !vs.enabled) {
+        vr.removeVolume(varIdx);
         renderer.requestRender();
         return;
     }
 
     const vol = prepareVolumeData(state.dataset, varIdx, state.currentTime);
-    vr.uploadVolume(vol.texData, vol.nc, vol.nr, vol.nl, vol.boxMin, vol.boxMax);
+    vr.addVolume(varIdx, vol.texData, vol.nc, vol.nr, vol.nl, vol.boxMin, vol.boxMax);
 
     const cmData = generateVolumeColormap(
         colormap,
-        state._volumeOpacity,
-        state._volumeThreshMin,
-        state._volumeThreshMax,
+        vs.opacity,
+        vs.threshMin,
+        vs.threshMax,
         vol.dMin, vol.dMax,
     );
-    vr.uploadColormap(cmData);
+    vr.setColormap(varIdx, cmData);
     vr.numSlices = state._volumeSlices || 128;
-    vr.visible = true;
 
     renderer.requestRender();
 }

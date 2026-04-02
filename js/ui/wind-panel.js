@@ -67,9 +67,9 @@ export function initWindPanel(panelEl) {
         );
         state._windLevel = Math.floor(maxNl / 2);
 
-        // Density
+        // Density (widened range per Vis5dPlus)
         const { container: densityRow } = createSlider(
-            'Density', 0.1, 1, 0.4, 0.05,
+            'Density', 0.01, 5.0, 0.4, 0.01,
             (val) => { state._windDensity = val; debouncedUpdate(); },
         );
         state._windDensity = 0.4;
@@ -81,7 +81,14 @@ export function initWindPanel(panelEl) {
         );
         state._windScale = 0.08;
 
-        section.append(modeRow, cbRow, levelRow, densityRow, scaleRow);
+        // Max steps (for streamlines)
+        const { container: stepsRow } = createSlider(
+            'Max Steps', 50, 2000, 500, 50,
+            (val) => { state._windMaxSteps = Math.round(val); debouncedUpdate(); },
+        );
+        state._windMaxSteps = 500;
+
+        section.append(modeRow, cbRow, levelRow, densityRow, scaleRow, stepsRow);
         panelEl.appendChild(section);
 
         modeSelect.addEventListener('change', emitUpdate);

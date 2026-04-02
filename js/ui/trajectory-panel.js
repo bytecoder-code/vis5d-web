@@ -41,6 +41,22 @@ export function initTrajectoryPanel(panelEl) {
 
         const debouncedUpdate = debounce(() => emitUpdate(), 200);
 
+        // Integration mode
+        const modeRow = document.createElement('div');
+        modeRow.className = 'control-row';
+        const modeLabel = document.createElement('label');
+        modeLabel.textContent = 'Mode';
+        const modeSelect = document.createElement('select');
+        modeSelect.className = 'slice-select';
+        for (const [val, label] of [['rk4', 'RK4 Trajectory'], ['fieldline', 'Field Line (adaptive)']]) {
+            const opt = document.createElement('option');
+            opt.value = val;
+            opt.textContent = label;
+            modeSelect.appendChild(opt);
+        }
+        modeRow.append(modeLabel, modeSelect);
+        state._trajMode = 'rk4';
+
         // Direction
         const dirRow = document.createElement('div');
         dirRow.className = 'control-row';
@@ -92,9 +108,10 @@ export function initTrajectoryPanel(panelEl) {
         );
         state._trajDt = 0.5;
 
-        section.append(cbRow, dirRow, seedRow, levelRow, seed3dRow, stepsRow, dtRow);
+        section.append(cbRow, modeRow, dirRow, seedRow, levelRow, seed3dRow, stepsRow, dtRow);
         panelEl.appendChild(section);
 
+        modeSelect.addEventListener('change', () => { state._trajMode = modeSelect.value; emitUpdate(); });
         dirSelect.addEventListener('change', () => { state._trajDirection = dirSelect.value; emitUpdate(); });
         uRow.select.addEventListener('change', emitUpdate);
         vRow.select.addEventListener('change', emitUpdate);

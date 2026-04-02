@@ -1,0 +1,11 @@
+{
+  "name": "vis5d-web",
+  "version": "2.0.0",
+  "description": "Browser-based reimplementation of Vis5D using vanilla HTML/JS/CSS + WebGL2",
+  "private": true,
+  "scripts": {
+    "start": "python3 -m http.server 8080"
+  },
+  "license": "GPL-2.0-or-later",
+  "author": "Bill Heyman <bill@heyman.ai>"
+}

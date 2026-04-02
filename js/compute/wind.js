@@ -147,7 +147,7 @@ export function computeWindBarbs(dataset, uVar, vVar, time, level, density, scal
 /**
  * Compute streamlines on a horizontal slice using Euler integration.
  */
-export function computeStreamlines(dataset, uVar, vVar, time, level, numSeeds, scale) {
+export function computeStreamlines(dataset, uVar, vVar, time, level, numSeeds, scale, maxSteps = 500) {
     const header = dataset.header;
     const uGrid = dataset.getGrid(time, uVar);
     const vGrid = dataset.getGrid(time, vVar);
@@ -181,7 +181,6 @@ export function computeStreamlines(dataset, uVar, vVar, time, level, numSeeds, s
     }
 
     const lines = [];
-    const maxSteps = 200;
     const dt = 0.3; // step size in grid units
 
     // Evenly distributed seed points

@@ -1,11 +1,15 @@
 // Vis5D Web - Copyright (C) 2026 Bill Heyman (bill@heyman.ai)
 // Licensed under the GNU General Public License v2+
 // Based on Vis5D by Bill Hibbard et al.
-// Trajectory computation — traces particles through 3D wind fields using RK4 integration
+// Trajectory computation — traces particles through 3D wind fields
+// Supports RK4 integration and adaptive field line tracing (from Vis5dPlus)
 
 import { createProjection } from '../data/projection.js';
 import { createVerticalTransform } from '../data/vertical.js';
 import { IS_MISSING } from '../core/constants.js';
+
+const MINSTREAMVECTORLENGTH = 1e-20;
+const MAXNORM = 1e10;
 
 /**
  * Trace trajectories from seed points through U/V/W wind fields.
@@ -26,10 +30,13 @@ export function computeTrajectories(dataset, uVar, vVar, wVar, time, seeds, opts
     const steps = opts.steps || 300;
     const dt = opts.dt || 0.5;
     const direction = opts.direction || 'forward'; // 'forward', 'backward', 'both'
+    const mode = opts.mode || 'rk4'; // 'rk4' or 'fieldline'
 
     const transform = getTransform(header);
     const trajectories = [];
     const colors = TRAJ_COLORS;
+
+    const traceFn = mode === 'fieldline' ? traceFieldLine : tracePath;
 
     for (let si = 0; si < seeds.length; si++) {
         const seed = seeds[si];
@@ -37,7 +44,7 @@ export function computeTrajectories(dataset, uVar, vVar, wVar, time, seeds, opts
         const points = [];
 
         if (direction === 'both' || direction === 'backward') {
-            const backPts = tracePath(dataset, uVar, vVar, wVar, time, seed, nr, nc, nl, steps, -dt);
+            const backPts = traceFn(dataset, uVar, vVar, wVar, time, seed, nr, nc, nl, steps, -dt);
             backPts.reverse();
             points.push(...backPts);
         }
@@ -45,7 +52,7 @@ export function computeTrajectories(dataset, uVar, vVar, wVar, time, seeds, opts
         points.push([seed.row, seed.col, seed.level]);
 
         if (direction === 'both' || direction === 'forward') {
-            const fwdPts = tracePath(dataset, uVar, vVar, wVar, time, seed, nr, nc, nl, steps, dt);
+            const fwdPts = traceFn(dataset, uVar, vVar, wVar, time, seed, nr, nc, nl, steps, dt);
             points.push(...fwdPts);
         }
 
@@ -143,6 +150,69 @@ function tracePath(dataset, uVar, vVar, wVar, time, seed, nr, nc, nl, steps, dt)
         l += (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]) * dt / 6;
 
         if (!inBounds(r, c, l)) break;
+        points.push([r, c, l]);
+    }
+
+    return points;
+}
+
+/**
+ * Adaptive field line tracer (inspired by Vis5dPlus trace1()).
+ * Uses Euler integration with adaptive step normalization to ensure the tracer
+ * never moves more than 0.1 grid cells per step, preventing overshooting in
+ * high-velocity regions.
+ */
+function traceFieldLine(dataset, uVar, vVar, wVar, time, seed, nr, nc, nl, maxSteps, dt) {
+    const header = dataset.header;
+    const uGrid = dataset.getGrid(time, uVar);
+    const vGrid = dataset.getGrid(time, vVar);
+    const wGrid = wVar >= 0 ? dataset.getGrid(time, wVar) : null;
+    const sign = dt > 0 ? 1 : -1;
+
+    function sample(grid, r, c, l) {
+        const r0 = Math.floor(r), c0 = Math.floor(c), l0 = Math.floor(l);
+        const r1 = Math.min(r0 + 1, nr - 1), c1 = Math.min(c0 + 1, nc - 1), l1 = Math.min(l0 + 1, nl - 1);
+        const fr = r - r0, fc = c - c0, fl = l - l0;
+        const idx = (rr, cc, ll) => ll * nr * nc + rr * nc + cc;
+        const v000 = grid[idx(r0, c0, l0)], v100 = grid[idx(r1, c0, l0)];
+        const v010 = grid[idx(r0, c1, l0)], v110 = grid[idx(r1, c1, l0)];
+        const v001 = grid[idx(r0, c0, l1)], v101 = grid[idx(r1, c0, l1)];
+        const v011 = grid[idx(r0, c1, l1)], v111 = grid[idx(r1, c1, l1)];
+        if (IS_MISSING(v000) || IS_MISSING(v100) || IS_MISSING(v010) || IS_MISSING(v110) ||
+            IS_MISSING(v001) || IS_MISSING(v101) || IS_MISSING(v011) || IS_MISSING(v111)) return null;
+        const c00 = v000 * (1 - fr) + v100 * fr;
+        const c10 = v010 * (1 - fr) + v110 * fr;
+        const c01 = v001 * (1 - fr) + v101 * fr;
+        const c11 = v011 * (1 - fr) + v111 * fr;
+        const c0_ = c00 * (1 - fc) + c10 * fc;
+        const c1_ = c01 * (1 - fc) + c11 * fc;
+        return c0_ * (1 - fl) + c1_ * fl;
+    }
+
+    const points = [];
+    let r = seed.row, c = seed.col, l = seed.level;
+
+    for (let i = 0; i < maxSteps; i++) {
+        if (r < 0 || r >= nr - 1 || c < 0 || c >= nc - 1 || l < 0 || l >= nl - 1) break;
+
+        const u = sample(uGrid, r, c, l);
+        const v = sample(vGrid, r, c, l);
+        const w = wGrid ? sample(wGrid, r, c, l) : 0;
+        if (u === null || v === null || w === null) break;
+
+        // Adaptive step normalization: limit step to 0.1 grid cells
+        const maxComponent = Math.max(1e-6, Math.abs(u), Math.abs(v), Math.abs(w));
+        if (maxComponent < MINSTREAMVECTORLENGTH) break;
+
+        const norm = 0.1 / maxComponent;
+        if (norm > MAXNORM) break;
+
+        // Euler step with normalization (U→col, V→row, W→level)
+        c += sign * u * norm;
+        r += sign * v * norm;
+        l += sign * w * norm;
+
+        if (r < 0 || r >= nr - 1 || c < 0 || c >= nc - 1 || l < 0 || l >= nl - 1) break;
         points.push([r, c, l]);
     }
 

@@ -55,12 +55,17 @@ export const TAG_END = 9999;
 export const MISSING = 1.0e35;
 export const IS_MISSING = (x) => x >= 1.0e30;
 
-// Limits
+// Limits (raised to match Vis5dPlus for large dataset support)
 export const MAXVARS = 200;
-export const MAXTIMES = 400;
-export const MAXROWS = 400;
-export const MAXCOLUMNS = 400;
-export const MAXLEVELS = 400;
+export const MAXTIMES = 1000;
+export const MAXROWS = 1000;
+export const MAXCOLUMNS = 1600;
+export const MAXLEVELS = 600;
+
+// Stream/wind density bounds (from Vis5dPlus)
+export const MINSTREAMDENSITY = 0.001;
+export const MAXSTREAMDENSITY = 10.0;
+export const MAXSTREAMSTEPS = 2000;
 
 // Pressure/height conversion constants (from v5d.c)
 export const DEFAULT_LOG_SCALE = 1012.5;

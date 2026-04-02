@@ -42,6 +42,14 @@ export class Renderer {
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.clearColor(...this.bgColor);
 
+        // 2D overlay canvas for axis labels (inspired by Vis5dPlus axis labeling)
+        this.labelCanvas = document.createElement('canvas');
+        this.labelCanvas.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;';
+        canvas.parentElement.style.position = 'relative';
+        canvas.parentElement.appendChild(this.labelCanvas);
+        this.labelCtx = this.labelCanvas.getContext('2d');
+        this.axisLabels = null; // set by app when bounding box is created
+
         this._resizeObserver = new ResizeObserver(() => this._resize());
         this._resizeObserver.observe(canvas);
         this._resize();
@@ -57,6 +65,8 @@ export class Renderer {
         this.canvas.width = rect.width * dpr;
         this.canvas.height = rect.height * dpr;
         this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+        this.labelCanvas.width = rect.width * dpr;
+        this.labelCanvas.height = rect.height * dpr;
         this._needsRender = true;
     }
 
@@ -102,6 +112,39 @@ export class Renderer {
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         this.volumeRenderer.draw(mvp, view);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+        // Draw axis labels on 2D overlay
+        this._drawLabels(mvp);
+    }
+
+    _drawLabels(mvp) {
+        const ctx = this.labelCtx;
+        const w = this.labelCanvas.width;
+        const h = this.labelCanvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        if (!this.axisLabels || this.axisLabels.length === 0) return;
+
+        const dpr = window.devicePixelRatio || 1;
+        ctx.font = `${11 * dpr}px monospace`;
+        ctx.fillStyle = 'rgba(200, 200, 200, 0.85)';
+        ctx.textBaseline = 'middle';
+
+        for (const label of this.axisLabels) {
+            const [x, y, z] = label.pos;
+            // Project 3D -> clip coords using MVP
+            const cx = mvp[0] * x + mvp[4] * y + mvp[8] * z + mvp[12];
+            const cy = mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13];
+            const cw = mvp[3] * x + mvp[7] * y + mvp[11] * z + mvp[15];
+            if (cw <= 0) continue; // behind camera
+
+            // NDC -> screen
+            const sx = (cx / cw * 0.5 + 0.5) * w;
+            const sy = (1 - (cy / cw * 0.5 + 0.5)) * h;
+
+            ctx.textAlign = label.align || 'center';
+            ctx.fillText(label.text, sx, sy);
+        }
     }
 
     _createProgram(vertSrc, fragSrc) {

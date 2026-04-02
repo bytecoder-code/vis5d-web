@@ -60,6 +60,39 @@ function hsvToRgb(h, s, v) {
 }
 
 /**
+ * Generate a colormap that maps a sub-range of data values to the full color ramp.
+ * Inspired by Vis5dPlus MINFUNC/MAXFUNC color table extension.
+ * @param {string} name - colormap name
+ * @param {number} dataMin - actual data minimum
+ * @param {number} dataMax - actual data maximum
+ * @param {number} mapMin - lower bound of color mapping range
+ * @param {number} mapMax - upper bound of color mapping range
+ * @returns {Uint8Array} 256 RGBA entries
+ */
+export function generateMappedColormap(name, dataMin, dataMax, mapMin, mapMax) {
+    const base = generateColormap(name);
+    if (mapMin >= mapMax) return base;
+
+    const dataRange = dataMax - dataMin || 1;
+    const mapped = new Uint8Array(256 * 4);
+
+    for (let i = 0; i < 256; i++) {
+        const dataVal = dataMin + (i / 255) * dataRange;
+        // Map the data value to a position in the colormap based on the mapping range
+        const t = (dataVal - mapMin) / (mapMax - mapMin);
+        const cmIdx = Math.max(0, Math.min(255, Math.round(t * 255)));
+        const srcOff = cmIdx * 4;
+        const dstOff = i * 4;
+        mapped[dstOff] = base[srcOff];
+        mapped[dstOff + 1] = base[srcOff + 1];
+        mapped[dstOff + 2] = base[srcOff + 2];
+        mapped[dstOff + 3] = (t < 0 || t > 1) ? 0 : base[srcOff + 3]; // transparent outside range
+    }
+
+    return mapped;
+}
+
+/**
  * Map a scalar value to a colormap index (0-255).
  */
 export function scalarToIndex(value, minVal, maxVal) {

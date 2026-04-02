@@ -117,6 +117,52 @@ export function initSlicePanel(panelEl) {
         vcSection.append(vcCbRow, vcSliderRow);
         panelEl.appendChild(vcSection);
 
+        // Color mapping range (inspired by Vis5dPlus MINFUNC/MAXFUNC)
+        const mapSection = document.createElement('div');
+        mapSection.className = 'var-section';
+        const mapTitle = document.createElement('div');
+        mapTitle.style.fontSize = '11px';
+        mapTitle.style.fontWeight = 'bold';
+        mapTitle.textContent = 'Color Range';
+        mapSection.appendChild(mapTitle);
+
+        const v0 = state.variables[0];
+        const mapRange = v0 ? v0.maxVal - v0.minVal : 1;
+        const mapStep = mapRange / 200;
+
+        const { container: mapMinRow, input: mapMinInput } = createSlider(
+            'Map Lo', v0 ? v0.minVal : 0, v0 ? v0.maxVal : 1,
+            v0 ? v0.minVal : 0, mapStep,
+            (val) => { state._sliceMapMin = val; debouncedH(); },
+        );
+        state._sliceMapMin = v0 ? v0.minVal : 0;
+
+        const { container: mapMaxRow, input: mapMaxInput } = createSlider(
+            'Map Hi', v0 ? v0.minVal : 0, v0 ? v0.maxVal : 1,
+            v0 ? v0.maxVal : 1, mapStep,
+            (val) => { state._sliceMapMax = val; debouncedH(); },
+        );
+        state._sliceMapMax = v0 ? v0.maxVal : 1;
+
+        mapSection.append(mapMinRow, mapMaxRow);
+        panelEl.appendChild(mapSection);
+
+        // Update range sliders when variable changes
+        varSelect.addEventListener('change', () => {
+            const vi = parseInt(varSelect.value);
+            const vv = state.variables[vi];
+            if (vv) {
+                const r = vv.maxVal - vv.minVal;
+                const s = r / 200;
+                mapMinInput.min = vv.minVal; mapMinInput.max = vv.maxVal;
+                mapMinInput.step = s; mapMinInput.value = vv.minVal;
+                state._sliceMapMin = vv.minVal;
+                mapMaxInput.min = vv.minVal; mapMaxInput.max = vv.maxVal;
+                mapMaxInput.step = s; mapMaxInput.value = vv.maxVal;
+                state._sliceMapMax = vv.maxVal;
+            }
+        });
+
         // Contour lines toggle
         const { container: contourRow } = createCheckbox('Contour lines', true, (checked) => {
             state._contourVisible = checked;
